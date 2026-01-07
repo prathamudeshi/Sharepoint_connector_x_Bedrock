@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import api from '../lib/api';
-import { FileText, Database, ChevronRight, ChevronLeft, Loader2, Folder, ArrowLeft } from 'lucide-react';
+import { FileText, Database, ChevronRight, ChevronLeft, Loader2, Folder, ArrowLeft, Search, RefreshCw } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -23,6 +23,7 @@ interface SidebarProps {
 export default function Sidebar({ onFileSelect, isOpen, toggleSidebar }: SidebarProps) {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   // Store full objects
   const [selectedItems, setSelectedItems] = useState<FileItem[]>([]);
   
@@ -30,10 +31,24 @@ export default function Sidebar({ onFileSelect, isOpen, toggleSidebar }: Sidebar
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [folderHistory, setFolderHistory] = useState<{id: string | null, name: string}[]>([]);
 
-  const fetchFiles = async (folderId: string | null = null) => {
+  const fetchFiles = async (folderId: string | null = currentFolderId, syncType: 'none' | 'incremental' | 'full' = 'none') => {
     setLoading(true);
     try {
-      const url = folderId ? `/sharepoint/files?folder_id=${folderId}` : '/sharepoint/files';
+      let url = '/sharepoint/files';
+      const params = new URLSearchParams();
+      
+      if (syncType === 'full') params.append('force_sync', 'true');
+      if (syncType === 'incremental') params.append('sync', 'true');
+      
+      if (searchQuery) {
+          params.append('search', searchQuery);
+      } else if (folderId) {
+          params.append('folder_id', folderId);
+      }
+      
+      const queryString = params.toString();
+      if (queryString) url += `?${queryString}`;
+
       const res = await api.get(url);
       setFiles(res.data.files || []);
     } catch (error) {
@@ -42,6 +57,18 @@ export default function Sidebar({ onFileSelect, isOpen, toggleSidebar }: Sidebar
       setLoading(false);
     }
   };
+
+  // Debounce search
+  useEffect(() => {
+      const timer = setTimeout(() => {
+          fetchFiles(currentFolderId);
+      }, 500);
+      return () => clearTimeout(timer);
+  }, [searchQuery]); // Note: currentFolderId dependency omitted to avoid double fetch on click, 
+                     // but strictly it should be there. 
+                     // However, if we change folder, we explicitly call fetchFiles.
+                     // The debounced effect is primarily for search.
+
 
   const handleFolderClick = (folder: FileItem) => {
       setFolderHistory([...folderHistory, { id: currentFolderId, name: folder.name }]); 
@@ -76,29 +103,54 @@ export default function Sidebar({ onFileSelect, isOpen, toggleSidebar }: Sidebar
 
   return (
     <div className={clsx(
-      "fixed left-0 top-0 h-full bg-gray-50 border-r border-gray-200 transition-all duration-300 z-10 flex flex-col",
+      "fixed left-0 top-20 h-full bg-gray-50 border-r border-gray-200 transition-all duration-300 z-10 flex flex-col",
       isOpen ? "w-80" : "w-0 overflow-hidden"
     )}>
-      <div className="p-4 border-b border-gray-200 flex justify-between items-center">
-        <h2 className="font-semibold text-lg flex items-center gap-2">
-          <Database size={20} className="text-blue-600"/> SharePoint
-        </h2>
+      <div className="p-4 border-b border-gray-200 space-y-3">
+        <div className="flex justify-between items-center">
+            <h2 className="font-semibold text-lg flex items-center gap-2">
+            <Database size={20} className="text-blue-600"/> SharePoint
+            </h2>
+            <button 
+                onClick={() => fetchFiles(currentFolderId, 'incremental')} 
+                className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-full transition"
+                title="Sync Files (Incremental)"
+            >
+                <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+            </button>
+            <button 
+                onClick={() => {
+                   if(confirm("This will perform a full re-sync. Are you sure?")) {
+                       fetchFiles(currentFolderId, 'full');
+                   }
+                }} 
+                className="p-1.5 text-gray-500 hover:bg-red-50 hover:text-red-500 rounded-full transition"
+                title="Hard Resync (Full)"
+            >
+                <Database size={16} />
+            </button>
+        </div>
+        
+        <div className="relative">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input 
+                type="text" 
+                placeholder="Search files..." 
+                className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+            />
+        </div>
       </div>
 
-      <div className="p-4 flex-1 overflow-y-auto">
+      <div className="px-4 flex-1 overflow-y-auto">
         {/* Navigation Controls */}
         <div className="flex gap-2 mb-4">
-             {folderHistory.length > 0 && (
-                 <button onClick={handleBack} className="p-2 bg-gray-200 rounded hover:bg-gray-300 transition">
-                     <ArrowLeft size={16} />
+             {folderHistory.length > 0 && !searchQuery && (
+                 <button onClick={handleBack} className="p-2 bg-gray-200 rounded hover:bg-gray-300 transition flex items-center gap-2 text-sm font-medium">
+                     <ArrowLeft size={16} /> Back
                  </button>
              )}
-            <button 
-                onClick={() => fetchFiles(currentFolderId)}
-                className="flex-1 bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 transition flex items-center justify-center gap-2"
-            >
-                {loading ? <Loader2 className="animate-spin" size={16} /> : (folderHistory.length > 0 ? "Refesh Folder" : "Connect & List Files")}
-            </button>
         </div>
 
         <div className="space-y-2">

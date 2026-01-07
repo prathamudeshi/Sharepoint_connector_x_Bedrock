@@ -6,6 +6,7 @@ class SharePointCredentials(models.Model):
     access_token = models.TextField(blank=True, null=True)
     refresh_token = models.TextField(blank=True, null=True)
     expires_at = models.DateTimeField(null=True, blank=True)
+    delta_token = models.TextField(blank=True, null=True)
     
     def __str__(self):
         return f"OAuth Credentials for {self.user.username}"

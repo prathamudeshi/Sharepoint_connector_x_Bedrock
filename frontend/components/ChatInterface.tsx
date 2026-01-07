@@ -17,6 +17,11 @@ interface ChatInterfaceProps {
 interface Message {
   role: 'user' | 'model';
   content: string;
+  attachments?: {
+    name: string;
+    status: 'pending' | 'success' | 'failed';
+    error?: string;
+  }[];
 }
 
 export default function ChatInterface({ selectedFiles, isSidebarOpen, toggleSidebar }: ChatInterfaceProps) {
@@ -37,23 +42,72 @@ export default function ChatInterface({ selectedFiles, isSidebarOpen, toggleSide
     e.preventDefault();
     if (!input.trim()) return;
 
-    const userMsg: Message = { role: 'user', content: input };
+    const currentAttachments = selectedFiles.map(f => ({
+      name: f.name,
+      status: 'pending' as const
+    }));
+
+    const userMsg: Message = { 
+      role: 'user', 
+      content: input,
+      attachments: currentAttachments.length > 0 ? currentAttachments : undefined
+    };
+
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setLoading(true);
 
     try {
-      // Convert internal history format if needed, or send as is
       const res = await api.post('/message', {
         message: userMsg.content,
         history: messages,
         context_files: selectedFiles 
       });
 
+      // Update file statuses if returned
+      if (res.data.processed_files) {
+        setMessages(prev => {
+          const newMsgs = [...prev];
+          // Find the specific message we just sent (it should be the last user message)
+          // We search from the end
+          let targetIndex = -1;
+          for (let i = newMsgs.length - 1; i >= 0; i--) {
+             if (newMsgs[i].role === 'user' && newMsgs[i].content === userMsg.content) {
+                 targetIndex = i;
+                 break;
+             }
+          }
+          
+          if (targetIndex !== -1 && newMsgs[targetIndex].attachments) {
+             const updatedAttachments = newMsgs[targetIndex].attachments!.map(att => {
+                 const processed = res.data.processed_files.find((pf: any) => pf.name === att.name);
+                 if (processed) {
+                     return { ...att, status: processed.status, error: processed.error };
+                 }
+                 return att;
+             });
+             newMsgs[targetIndex] = { ...newMsgs[targetIndex], attachments: updatedAttachments };
+          }
+          return newMsgs;
+        });
+      }
+
       const botMsg: Message = { role: 'model', content: res.data.response };
       setMessages(prev => [...prev, botMsg]);
     } catch (error) {
       console.error("Chat error", error);
+      
+      // Update attachments to failed if there was a general error
+      setMessages(prev => {
+           const newMsgs = [...prev];
+           const lastIdx = newMsgs.length - 1;
+           if (lastIdx >= 0 && newMsgs[lastIdx].role === 'user' && newMsgs[lastIdx].attachments) {
+               const failedAtts = newMsgs[lastIdx].attachments!.map(a => ({...a, status: 'failed' as const, error: 'Network Error'}));
+               newMsgs[lastIdx] = { ...newMsgs[lastIdx], attachments: failedAtts };
+           }
+           return newMsgs;
+      });
+
       const errorMsg: Message = { role: 'model', content: "Sorry, I encountered an error." };
       setMessages(prev => [...prev, errorMsg]);
     } finally {
@@ -100,6 +154,25 @@ export default function ChatInterface({ selectedFiles, isSidebarOpen, toggleSide
                 "p-4 rounded-2xl max-w-[80%] text-sm leading-relaxed",
                 msg.role === 'user' ? "bg-gray-100 text-gray-900" : "bg-transparent text-gray-800"
               )}>
+                {/* Attachments Display */}
+                {msg.attachments && msg.attachments.length > 0 && (
+                    <div className="mb-3 flex flex-wrap gap-2">
+                        {msg.attachments.map((att, i) => (
+                            <div key={i} className={clsx(
+                                "flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border bg-white",
+                                att.status === 'failed' ? "border-red-200 text-red-600" : 
+                                att.status === 'success' ? "border-green-200 text-green-700" : "border-gray-200 text-gray-600"
+                            )}>
+                                <Paperclip size={12} />
+                                <span className="max-w-[150px] truncate">{att.name}</span>
+                                {att.status === 'pending' && <div className="w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"/>}
+                                {att.status === 'success' && <div className="w-2 h-2 rounded-full bg-green-500" />}
+                                {att.status === 'failed' && <div className="w-2 h-2 rounded-full bg-red-500" title={att.error}/>}
+                            </div>
+                        ))}
+                    </div>
+                )}
+
                 {msg.role === 'model' ? (
                     <ReactMarkdown>{msg.content}</ReactMarkdown>
                 ) : (
